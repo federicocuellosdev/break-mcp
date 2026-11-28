@@ -4,10 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { createServer } from './server.js';
-import { verifyToken } from './users.js';
+import { verifyToken, getUserById } from './users.js';
 import { createWebRouter } from './web/routes.js';
 import { createPublicReportsRouter } from './web/publicReports.js';
 import { startKommoFormRebuilder } from './services/kommo-form-rebuilder.js';
+import { createOAuthRouter, verifyAccessToken } from './oauth.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -19,6 +20,9 @@ app.use('/notificacion', express.static('notificacion', { maxAge: '7d', index: '
 
 app.get('/health', (_req, res) => res.json({ ok: true }));
 
+// OAuth 2.1 + Dynamic Client Registration (debe ir ANTES del createWebRouter porque monta rutas en la raiz)
+app.use(createOAuthRouter());
+
 app.use(createWebRouter());
 app.use(createPublicReportsRouter());
 
@@ -27,12 +31,27 @@ app.use('/mcp', express.json({ limit: '2mb' }));
 function authenticate(req) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return null;
+  // JWT nuevo (tiene 3 partes separadas por "."): emitido por /oauth/token
+  if (token.split('.').length === 3) {
+    const payload = verifyAccessToken(token);
+    if (payload && payload.sub) {
+      const user = getUserById(payload.sub);
+      if (user && user.active !== false) return user;
+    }
+  }
+  // Fallback: Bearer legacy en hex (Claude Code CLI + archivos .md ya repartidos)
   return verifyToken(token);
 }
 
 const requireAuth = (req, res, next) => {
   const user = authenticate(req);
-  if (!user) return res.status(401).json({ error: 'unauthorized' });
+  if (!user) {
+    // RFC 9728: señala el recurso protegido para que clientes MCP descubran el auth server
+    const base = (process.env.MCP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    res.set('WWW-Authenticate', `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`);
+    return res.status(401).json({ error: 'unauthorized' });
+  }
   req.mcpUser = user;
   next();
 };
