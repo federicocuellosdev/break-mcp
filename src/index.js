@@ -15,6 +15,23 @@ const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.use(cookieParser());
 
+// CORS permisivo para endpoints OAuth + MCP (los consume claude.ai cross-origin).
+// Se aplica a todas las rutas; las de admin/web igual requieren cookie same-origin, no las afecta.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, MCP-Protocol-Version, Mcp-Session-Id, Accept');
+  res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id, WWW-Authenticate');
+  res.setHeader('Access-Control-Max-Age', '3600');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
 app.use('/public', express.static('public', { maxAge: '7d' }));
 app.use('/notificacion', express.static('notificacion', { maxAge: '7d', index: 'index.html' }));
 
